@@ -1,0 +1,2 @@
+- [lightweight-charts v5 API](lightweight-charts-v5.md) — addCandlestickSeries/addLineSeries/addHistogramSeries removed; use addSeries(SeriesClass, opts) in v5+
+- [Python on Replit](python-replit-setup.md) — pip not on PATH by default; use installProgrammingLanguage + installLanguagePackages; uvicorn lands at .pythonlibs/bin/uvicorn

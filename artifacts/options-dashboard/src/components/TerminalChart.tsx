@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState, useMemo } from 'react';
-import { 
-  createChart, 
-  ColorType, 
-  IChartApi, 
+import { useEffect, useRef, useState } from 'react';
+import {
+  createChart,
+  ColorType,
+  IChartApi,
   ISeriesApi,
-  Time
+  Time,
+  CandlestickSeries,
+  HistogramSeries,
+  LineSeries,
 } from 'lightweight-charts';
 import { AssetData, Ohlcv } from '@/hooks/use-market-data';
 
@@ -12,411 +15,278 @@ interface ChartProps {
   asset: AssetData | undefined;
 }
 
-// Indicator calculation utilities
+// ── Indicator helpers ──────────────────────────────────────────────────────
+
 function calculateSMA(data: Ohlcv[], period: number) {
-  const result: { time: Time, value: number }[] = [];
+  const result: { time: Time; value: number }[] = [];
   let sum = 0;
   for (let i = 0; i < data.length; i++) {
     sum += data[i].close;
-    if (i >= period) {
-      sum -= data[i - period].close;
-      result.push({ time: data[i].time as Time, value: sum / period });
-    } else if (i === period - 1) {
-      result.push({ time: data[i].time as Time, value: sum / period });
-    }
+    if (i >= period) sum -= data[i - period].close;
+    if (i >= period - 1) result.push({ time: data[i].time as Time, value: sum / period });
   }
   return result;
 }
 
-function calculateEMA(data: number[], period: number) {
+function calculateEMA(values: number[], period: number) {
+  const mult = 2 / (period + 1);
   const result: number[] = [];
-  const multiplier = 2 / (period + 1);
-  let ema = data[0]; // Simple start
-  
-  for (let i = 0; i < data.length; i++) {
-    if (i === 0) {
-      result.push(ema);
-    } else {
-      ema = (data[i] - ema) * multiplier + ema;
-      result.push(ema);
-    }
+  let ema = values[0];
+  for (let i = 0; i < values.length; i++) {
+    ema = i === 0 ? values[0] : (values[i] - ema) * mult + ema;
+    result.push(ema);
   }
-  return result;
-}
-
-function calculateMACD(data: Ohlcv[], fastPeriod = 12, slowPeriod = 26, signalPeriod = 9) {
-  if (data.length < slowPeriod) return [];
-  
-  const closes = data.map(d => d.close);
-  const fastEma = calculateEMA(closes, fastPeriod);
-  const slowEma = calculateEMA(closes, slowPeriod);
-  
-  const macdLine = [];
-  const macdLineValues = [];
-  
-  // MACD line is fast - slow. Because slow EMA is only valid after slowPeriod, we align them
-  // but for simplicity our basic calculateEMA starts immediately.
-  for (let i = 0; i < data.length; i++) {
-    const macdVal = fastEma[i] - slowEma[i];
-    macdLineValues.push(macdVal);
-  }
-  
-  const signalLine = calculateEMA(macdLineValues, signalPeriod);
-  
-  const result: { time: Time, value: number, color?: string }[] = [];
-  
-  for (let i = 0; i < data.length; i++) {
-    const macd = macdLineValues[i];
-    const signal = signalLine[i];
-    const hist = macd - signal;
-    
-    result.push({
-      time: data[i].time as Time,
-      value: hist,
-      color: hist >= 0 ? '#00e676' : '#ff4444' // Green for positive, Red for negative
-    });
-  }
-  
   return result;
 }
 
 function calculateRSI(data: Ohlcv[], period = 14) {
   if (data.length <= period) return [];
-  
-  const result: { time: Time, value: number }[] = [];
-  let gains = 0;
-  let losses = 0;
-  
-  // First average gain/loss
+  const result: { time: Time; value: number }[] = [];
+  let gains = 0, losses = 0;
   for (let i = 1; i <= period; i++) {
-    const diff = data[i].close - data[i-1].close;
-    if (diff >= 0) gains += diff;
-    else losses -= diff;
+    const d = data[i].close - data[i - 1].close;
+    if (d >= 0) gains += d; else losses -= d;
   }
-  
   let avgGain = gains / period;
   let avgLoss = losses / period;
-  
-  // First RSI value
-  let rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
-  let rsi = avgLoss === 0 ? 100 : 100 - (100 / (1 + rs));
-  
-  result.push({ time: data[period].time as Time, value: rsi });
-  
-  // Smoothed moving average for the rest
+  const rsiVal = (ag: number, al: number) => al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  result.push({ time: data[period].time as Time, value: rsiVal(avgGain, avgLoss) });
   for (let i = period + 1; i < data.length; i++) {
-    const diff = data[i].close - data[i-1].close;
-    const gain = diff >= 0 ? diff : 0;
-    const loss = diff < 0 ? -diff : 0;
-    
-    avgGain = ((avgGain * (period - 1)) + gain) / period;
-    avgLoss = ((avgLoss * (period - 1)) + loss) / period;
-    
-    rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
-    rsi = avgLoss === 0 ? 100 : 100 - (100 / (1 + rs));
-    
-    result.push({ time: data[i].time as Time, value: rsi });
+    const d = data[i].close - data[i - 1].close;
+    avgGain = ((avgGain * (period - 1)) + (d >= 0 ? d : 0)) / period;
+    avgLoss = ((avgLoss * (period - 1)) + (d < 0 ? -d : 0)) / period;
+    result.push({ time: data[i].time as Time, value: rsiVal(avgGain, avgLoss) });
   }
-  
   return result;
 }
 
+function calculateMACD(data: Ohlcv[], fast = 12, slow = 26, signal = 9) {
+  if (data.length < slow) return [];
+  const closes = data.map(d => d.close);
+  const fastEma = calculateEMA(closes, fast);
+  const slowEma = calculateEMA(closes, slow);
+  const macdLine = closes.map((_, i) => fastEma[i] - slowEma[i]);
+  const signalLine = calculateEMA(macdLine, signal);
+  return data.map((d, i) => {
+    const hist = macdLine[i] - signalLine[i];
+    return { time: d.time as Time, value: hist, color: hist >= 0 ? '#00e676' : '#ff4444' };
+  });
+}
+
+// ── Component ──────────────────────────────────────────────────────────────
 
 export function TerminalChart({ asset }: ChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  
-  // Series refs
-  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
-  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
-  const sma20Ref = useRef<ISeriesApi<"Line"> | null>(null);
-  const sma50Ref = useRef<ISeriesApi<"Line"> | null>(null);
-  const rsiRef = useRef<ISeriesApi<"Line"> | null>(null);
-  const macdRef = useRef<ISeriesApi<"Histogram"> | null>(null);
 
-  // Indicator states
-  const [showSMA, setShowSMA] = useState(false);
-  const [showRSI, setShowRSI] = useState(false);
+  // v5 series refs — use `unknown` for the generic since we cast on creation
+  const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
+  const volumeRef = useRef<ISeriesApi<'Histogram'> | null>(null);
+  const sma20Ref  = useRef<ISeriesApi<'Line'> | null>(null);
+  const sma50Ref  = useRef<ISeriesApi<'Line'> | null>(null);
+  const rsiRef    = useRef<ISeriesApi<'Line'> | null>(null);
+  const macdRef   = useRef<ISeriesApi<'Histogram'> | null>(null);
+
+  const [showSMA,  setShowSMA]  = useState(false);
+  const [showRSI,  setShowRSI]  = useState(false);
   const [showMACD, setShowMACD] = useState(false);
 
-  // Initialize chart
+  // ── Chart init (mount / unmount only) ───────────────────────────────────
   useEffect(() => {
     if (!containerRef.current) return;
 
     const chart = createChart(containerRef.current, {
-      layout: { 
-        background: { type: ColorType.Solid, color: '#080d18' }, 
-        textColor: '#94a3b8' 
+      layout: {
+        background: { type: ColorType.Solid, color: '#080d18' },
+        textColor: '#94a3b8',
       },
-      grid: { 
-        vertLines: { color: '#1a2540' }, 
-        horzLines: { color: '#1a2540' } 
+      grid: {
+        vertLines: { color: '#1a2540' },
+        horzLines: { color: '#1a2540' },
       },
-      crosshair: { 
+      crosshair: {
         mode: 1,
-        vertLine: {
-          color: '#334155',
-          width: 1,
-          style: 1,
-        },
-        horzLine: {
-          color: '#334155',
-          width: 1,
-          style: 1,
-        },
+        vertLine: { color: '#334155', width: 1, style: 1 },
+        horzLine: { color: '#334155', width: 1, style: 1 },
       },
-      timeScale: { 
-        borderColor: '#1a2540', 
-        timeVisible: true,
-      },
-      rightPriceScale: {
-        borderColor: '#1a2540',
-      }
+      timeScale: { borderColor: '#1a2540', timeVisible: true },
+      rightPriceScale: { borderColor: '#1a2540' },
     });
 
     chartRef.current = chart;
 
-    // Base series
-    const candleSeries = chart.addCandlestickSeries({
+    // v5 API: addSeries(SeriesTypeClass, options)
+    candleRef.current = chart.addSeries(CandlestickSeries, {
       upColor: '#00e676',
       downColor: '#ff4444',
       borderVisible: false,
       wickUpColor: '#00e676',
       wickDownColor: '#ff4444',
     });
-    candleSeriesRef.current = candleSeries;
 
-    const volumeSeries = chart.addHistogramSeries({
+    volumeRef.current = chart.addSeries(HistogramSeries, {
       priceFormat: { type: 'volume' },
-      priceScaleId: '', // set as an overlay
-      scaleMargins: { top: 0.8, bottom: 0 },
+      priceScaleId: '',
     });
-    volumeSeriesRef.current = volumeSeries;
+    volumeRef.current.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
 
-    // Handle resize
     const handleResize = () => {
       if (containerRef.current && chartRef.current) {
         chartRef.current.applyOptions({
-          width: containerRef.current.clientWidth,
+          width:  containerRef.current.clientWidth,
           height: containerRef.current.clientHeight,
         });
       }
     };
 
-    window.addEventListener('resize', handleResize);
-    
-    // Initial size
-    setTimeout(handleResize, 100);
+    const ro = new ResizeObserver(handleResize);
+    ro.observe(containerRef.current);
+    setTimeout(handleResize, 50);
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      if (chartRef.current) {
-        chartRef.current.remove();
-        chartRef.current = null;
-      }
+      ro.disconnect();
+      chart.remove();
+      chartRef.current = null;
+      candleRef.current = null;
+      volumeRef.current = null;
+      sma20Ref.current  = null;
+      sma50Ref.current  = null;
+      rsiRef.current    = null;
+      macdRef.current   = null;
     };
   }, []);
 
-  // Update data when asset changes
+  // ── Data update when asset changes ───────────────────────────────────────
   useEffect(() => {
-    if (!asset || !chartRef.current || !candleSeriesRef.current || !volumeSeriesRef.current) return;
-
+    if (!asset?.ohlcv?.length || !chartRef.current || !candleRef.current || !volumeRef.current) return;
     const ohlcv = asset.ohlcv;
-    if (!ohlcv || ohlcv.length === 0) return;
 
-    // Formatting for lightweight-charts
-    const candleData = ohlcv.map(d => ({
-      time: d.time as Time,
-      open: d.open,
-      high: d.high,
-      low: d.low,
-      close: d.close,
-    }));
-
-    const volumeData = ohlcv.map(d => ({
+    candleRef.current.setData(ohlcv.map(d => ({
+      time: d.time as Time, open: d.open, high: d.high, low: d.low, close: d.close,
+    })));
+    volumeRef.current.setData(ohlcv.map(d => ({
       time: d.time as Time,
       value: d.volume,
-      color: d.close >= d.open ? 'rgba(0, 230, 118, 0.3)' : 'rgba(255, 68, 68, 0.3)'
-    }));
-
-    candleSeriesRef.current.setData(candleData);
-    volumeSeriesRef.current.setData(volumeData);
-
-    // Fit content
+      color: d.close >= d.open ? 'rgba(0,230,118,0.25)' : 'rgba(255,68,68,0.25)',
+    })));
     chartRef.current.timeScale().fitContent();
-    
-    // Always clear indicators first to prevent stacking
-    removeIndicators();
-    
-    // Re-apply indicators if they are toggled on
-    if (showSMA) applySMA(ohlcv);
-    if (showRSI) applyRSI(ohlcv);
-    if (showMACD) applyMACD(ohlcv);
-    
+
+    // Rebuild active indicators with fresh data
+    clearIndicators();
+    if (showSMA)  addSMA(ohlcv);
+    if (showRSI)  addRSI(ohlcv);
+    if (showMACD) addMACD(ohlcv);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asset]);
 
-  // Indicator effect handlers
+  // ── SMA toggle ───────────────────────────────────────────────────────────
   useEffect(() => {
-    if (!asset || !asset.ohlcv) return;
-    
+    if (!asset?.ohlcv?.length || !chartRef.current) return;
     if (showSMA) {
-      applySMA(asset.ohlcv);
-    } else if (chartRef.current) {
-      if (sma20Ref.current) chartRef.current.removeSeries(sma20Ref.current);
-      if (sma50Ref.current) chartRef.current.removeSeries(sma50Ref.current);
-      sma20Ref.current = null;
-      sma50Ref.current = null;
+      addSMA(asset.ohlcv);
+    } else {
+      if (sma20Ref.current) { chartRef.current.removeSeries(sma20Ref.current); sma20Ref.current = null; }
+      if (sma50Ref.current) { chartRef.current.removeSeries(sma50Ref.current); sma50Ref.current = null; }
     }
-  }, [showSMA, asset]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSMA]);
 
+  // ── RSI toggle ───────────────────────────────────────────────────────────
   useEffect(() => {
-    if (!asset || !asset.ohlcv) return;
-    
+    if (!asset?.ohlcv?.length || !chartRef.current) return;
     if (showRSI) {
-      applyRSI(asset.ohlcv);
-    } else if (chartRef.current && rsiRef.current) {
-      chartRef.current.removeSeries(rsiRef.current);
-      rsiRef.current = null;
+      addRSI(asset.ohlcv);
+    } else {
+      if (rsiRef.current) { chartRef.current.removeSeries(rsiRef.current); rsiRef.current = null; }
     }
-  }, [showRSI, asset]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showRSI]);
 
+  // ── MACD toggle ──────────────────────────────────────────────────────────
   useEffect(() => {
-    if (!asset || !asset.ohlcv) return;
-    
+    if (!asset?.ohlcv?.length || !chartRef.current) return;
     if (showMACD) {
-      applyMACD(asset.ohlcv);
-    } else if (chartRef.current && macdRef.current) {
-      chartRef.current.removeSeries(macdRef.current);
-      macdRef.current = null;
+      addMACD(asset.ohlcv);
+    } else {
+      if (macdRef.current) { chartRef.current.removeSeries(macdRef.current); macdRef.current = null; }
     }
-  }, [showMACD, asset]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showMACD]);
 
-
-  // Helper methods to apply indicators
-  const applySMA = (data: Ohlcv[]) => {
+  // ── Indicator helpers ────────────────────────────────────────────────────
+  function clearIndicators() {
     if (!chartRef.current) return;
-    
-    if (!sma20Ref.current) {
-      sma20Ref.current = chartRef.current.addLineSeries({
-        color: '#00c8ff', // cyan
-        lineWidth: 1,
-        crosshairMarkerVisible: false,
-      });
-    }
-    
-    if (!sma50Ref.current) {
-      sma50Ref.current = chartRef.current.addLineSeries({
-        color: '#fbbf24', // amber
-        lineWidth: 1,
-        crosshairMarkerVisible: false,
-      });
-    }
-    
-    sma20Ref.current.setData(calculateSMA(data, 20));
-    sma50Ref.current.setData(calculateSMA(data, 50));
-  };
-
-  const applyRSI = (data: Ohlcv[]) => {
-    if (!chartRef.current) return;
-    
-    if (!rsiRef.current) {
-      rsiRef.current = chartRef.current.addLineSeries({
-        color: '#a855f7', // purple
-        lineWidth: 1,
-        priceScaleId: 'rsi', // Create new scale
-        crosshairMarkerVisible: false,
-      });
-      
-      chartRef.current.priceScale('rsi').applyOptions({
-        scaleMargins: { top: 0.8, bottom: 0 },
-      });
-      
-      // Need a way to draw horizontal lines (30/70) but we can do it via a series or just price lines
-      rsiRef.current.createPriceLine({
-        price: 70,
-        color: '#334155',
-        lineWidth: 1,
-        lineStyle: 3, // dashed
-        axisLabelVisible: false,
-      });
-      
-      rsiRef.current.createPriceLine({
-        price: 30,
-        color: '#334155',
-        lineWidth: 1,
-        lineStyle: 3,
-        axisLabelVisible: false,
-      });
-    }
-    
-    rsiRef.current.setData(calculateRSI(data, 14));
-  };
-
-  const applyMACD = (data: Ohlcv[]) => {
-    if (!chartRef.current) return;
-    
-    if (!macdRef.current) {
-      macdRef.current = chartRef.current.addHistogramSeries({
-        priceScaleId: 'macd', // new scale
-        priceFormat: { type: 'volume' }
-      });
-      
-      chartRef.current.priceScale('macd').applyOptions({
-        scaleMargins: { top: 0.8, bottom: 0 },
-      });
-    }
-    
-    macdRef.current.setData(calculateMACD(data));
-  };
-
-  const removeIndicators = () => {
-    if (!chartRef.current) return;
-    
     if (sma20Ref.current) { chartRef.current.removeSeries(sma20Ref.current); sma20Ref.current = null; }
     if (sma50Ref.current) { chartRef.current.removeSeries(sma50Ref.current); sma50Ref.current = null; }
-    if (rsiRef.current) { chartRef.current.removeSeries(rsiRef.current); rsiRef.current = null; }
-    if (macdRef.current) { chartRef.current.removeSeries(macdRef.current); macdRef.current = null; }
-  };
+    if (rsiRef.current)   { chartRef.current.removeSeries(rsiRef.current);   rsiRef.current   = null; }
+    if (macdRef.current)  { chartRef.current.removeSeries(macdRef.current);  macdRef.current  = null; }
+  }
 
+  function addSMA(data: Ohlcv[]) {
+    if (!chartRef.current) return;
+    if (!sma20Ref.current) {
+      sma20Ref.current = chartRef.current.addSeries(LineSeries, {
+        color: '#00c8ff', lineWidth: 1, crosshairMarkerVisible: false,
+      });
+    }
+    if (!sma50Ref.current) {
+      sma50Ref.current = chartRef.current.addSeries(LineSeries, {
+        color: '#fbbf24', lineWidth: 1, crosshairMarkerVisible: false,
+      });
+    }
+    sma20Ref.current.setData(calculateSMA(data, 20));
+    sma50Ref.current.setData(calculateSMA(data, 50));
+  }
+
+  function addRSI(data: Ohlcv[]) {
+    if (!chartRef.current) return;
+    if (!rsiRef.current) {
+      rsiRef.current = chartRef.current.addSeries(LineSeries, {
+        color: '#a855f7', lineWidth: 1, priceScaleId: 'rsi', crosshairMarkerVisible: false,
+      });
+      rsiRef.current.priceScale().applyOptions({ scaleMargins: { top: 0.75, bottom: 0.05 } });
+      rsiRef.current.createPriceLine({ price: 70, color: '#475569', lineWidth: 1, lineStyle: 3, axisLabelVisible: false });
+      rsiRef.current.createPriceLine({ price: 30, color: '#475569', lineWidth: 1, lineStyle: 3, axisLabelVisible: false });
+    }
+    rsiRef.current.setData(calculateRSI(data));
+  }
+
+  function addMACD(data: Ohlcv[]) {
+    if (!chartRef.current) return;
+    if (!macdRef.current) {
+      macdRef.current = chartRef.current.addSeries(HistogramSeries, {
+        priceScaleId: 'macd', priceFormat: { type: 'volume' },
+      });
+      macdRef.current.priceScale().applyOptions({ scaleMargins: { top: 0.75, bottom: 0.05 } });
+    }
+    macdRef.current.setData(calculateMACD(data));
+  }
+
+  // ── Render ───────────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col h-full w-full bg-[#080d18] border border-border rounded-md overflow-hidden relative group">
-      
-      {/* Indicator Toggles */}
-      <div className="absolute top-2 left-2 z-10 flex gap-2">
-        <button 
-          onClick={() => setShowSMA(!showSMA)}
-          className={`px-3 py-1 text-[10px] uppercase tracking-wider font-bold rounded-sm border transition-colors ${
-            showSMA 
-              ? 'bg-[#00c8ff]/10 text-[#00c8ff] border-[#00c8ff]/30' 
-              : 'bg-[#0f1623] text-muted-foreground border-border hover:text-foreground'
-          }`}
-        >
-          SMA
-        </button>
-        <button 
-          onClick={() => setShowRSI(!showRSI)}
-          className={`px-3 py-1 text-[10px] uppercase tracking-wider font-bold rounded-sm border transition-colors ${
-            showRSI 
-              ? 'bg-[#a855f7]/10 text-[#a855f7] border-[#a855f7]/30' 
-              : 'bg-[#0f1623] text-muted-foreground border-border hover:text-foreground'
-          }`}
-        >
-          RSI
-        </button>
-        <button 
-          onClick={() => setShowMACD(!showMACD)}
-          className={`px-3 py-1 text-[10px] uppercase tracking-wider font-bold rounded-sm border transition-colors ${
-            showMACD 
-              ? 'bg-[#00e676]/10 text-[#00e676] border-[#00e676]/30' 
-              : 'bg-[#0f1623] text-muted-foreground border-border hover:text-foreground'
-          }`}
-        >
-          MACD
-        </button>
+    <div className="flex flex-col h-full w-full bg-[#080d18] border border-[#1a2540] rounded-md overflow-hidden relative">
+      {/* Indicator toggles */}
+      <div className="absolute top-2 left-2 z-10 flex gap-1.5">
+        {[
+          { label: 'SMA 20/50', active: showSMA,  set: setShowSMA,  color: '#00c8ff' },
+          { label: 'RSI 14',    active: showRSI,  set: setShowRSI,  color: '#a855f7' },
+          { label: 'MACD',      active: showMACD, set: setShowMACD, color: '#00e676' },
+        ].map(({ label, active, set, color }) => (
+          <button
+            key={label}
+            onClick={() => set(v => !v)}
+            style={active ? { color, borderColor: color + '50', backgroundColor: color + '15' } : {}}
+            className={`px-2.5 py-0.5 text-[10px] uppercase tracking-widest font-bold rounded-sm border transition-all ${
+              active ? '' : 'bg-[#0f1623] text-[#475569] border-[#1a2540] hover:text-[#94a3b8]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {/* Chart Container */}
-      <div ref={containerRef} className="flex-1 w-full h-full" />
+      {/* Chart canvas */}
+      <div ref={containerRef} className="flex-1 w-full h-full min-h-0" />
     </div>
   );
 }
