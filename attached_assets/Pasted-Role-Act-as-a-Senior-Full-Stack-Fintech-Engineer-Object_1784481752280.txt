@@ -1,0 +1,53 @@
+Role: Act as a Senior Full-Stack Fintech Engineer.
+
+Objective: Build a responsive, modern, dark-mode Options, Stock, and Crypto Trading Dashboard with advanced interactive charting.
+
+Tech Stack:
+
+Backend: Python (FastAPI).
+
+Frontend: React + Vite + Tailwind CSS.
+
+Data Provider: Alpaca API (or Financial Modeling Prep / Finnhub) for reliable Stock and Crypto market data.
+
+Frontend Charting: lightweight-charts (TradingView's open-source library) for rendering accurate, interactive indicators.
+
+AI Integration: anthropic SDK (Claude API).
+
+Backend Requirements:
+
+Create a main.py (FastAPI) with an endpoint /api/market-data that:
+
+Connects to the chosen data API (e.g., Alpaca) using environment variables for authentication.
+
+Fetches the current top 5 active assets (mix of high-volume stocks like TSLA, NVDA, and crypto like BTC, ETH).
+
+Fetches the historical OHLCV (Open, High, Low, Close, Volume) data required for frontend charting.
+
+Fetches current options chain data for the stocks (near-the-money, 30-45 DTE).
+
+Create an endpoint /api/generate-strategy that:
+
+Accepts the historical OHLCV data and current options/crypto data.
+
+Sends a structured prompt to the Anthropic API (Claude 3.5 Sonnet) to generate an "Asset Play of the Day."
+
+Instructs the LLM to output: Asset/Strategy Name, Entry/Exit Targets, Risk/Reward Ratio, and a concise technical thesis.
+
+Ensure API keys (ANTHROPIC_API_KEY, DATA_API_KEY) are loaded via os.getenv and suggest a .env file structure.
+
+Frontend Requirements:
+
+Build a clean, "Bloomberg Terminal" style dashboard in dark mode using Tailwind CSS.
+
+Interactive Chart Component: Integrate lightweight-charts. Build a component that takes the OHLCV data from the backend and renders a candlestick chart. Add UI controls allowing the user to toggle common accurate indicators (e.g., RSI, MACD, Moving Averages) directly on the chart.
+
+Data Table: Display the active assets with their current price and 24h change. Clicking a row should update the Interactive Chart component.
+
+AI Strategy Card: A distinct glassmorphism-styled card component displaying the AI-generated strategy from the backend.
+
+Compliance: Add a footer disclaimer: "Disclaimer: This tool is for educational and research purposes only. Trading involves high risk."
+
+Project Structure:
+
+Keep the backend in a /backend directory and frontend in a /frontend directory. Ensure CORS is enabled.
