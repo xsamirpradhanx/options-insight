@@ -40,7 +40,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
+# Key is read dynamically at request time so restarts / hot-reloads always
+# pick up the latest value from the environment.
+def _anthropic_key() -> Optional[str]:
+    return os.getenv("ANTHROPIC_API_KEY") or None
 
 DEFAULT_ASSETS = [
     {"ticker": "TSLA", "name": "Tesla Inc.", "type": "stock"},
@@ -101,16 +104,20 @@ def get_quote(ticker: str) -> dict:
 
 
 def compute_vwap(df) -> float:
-    """Compute midpoint-weighted VWAP across all contracts in a chain."""
+    """Compute VWAP using lastPrice (actual traded price) weighted by volume.
+    Falls back to (bid+ask)/2 midpoint for contracts with no lastPrice data."""
     try:
-        bid = df["bid"].fillna(0).apply(lambda x: safe_float(x))
-        ask = df["ask"].fillna(0).apply(lambda x: safe_float(x))
-        mid = (bid + ask) / 2
+        last = df["lastPrice"].fillna(0).apply(lambda x: safe_float(x))
+        bid  = df["bid"].fillna(0).apply(lambda x: safe_float(x))
+        ask  = df["ask"].fillna(0).apply(lambda x: safe_float(x))
+        # Use lastPrice when available; fall back to midpoint
+        mid  = (bid + ask) / 2
+        price = last.where(last > 0, mid)
         vol = df["volume"].fillna(0).apply(lambda x: float(safe_int(x))).clip(lower=0)
         total_vol = vol.sum()
         if total_vol == 0:
             return 0.0
-        return round(float((mid * vol).sum() / total_vol), 2)
+        return round(float((price * vol).sum() / total_vol), 2)
     except Exception:
         return 0.0
 
@@ -324,7 +331,8 @@ def market_data():
 @app.post("/api/generate-strategy")
 def generate_strategy(payload: dict):
     """Generate AI options strategy using Anthropic Claude."""
-    if not ANTHROPIC_API_KEY:
+    api_key = _anthropic_key()
+    if not api_key:
         raise HTTPException(
             status_code=503,
             detail="ANTHROPIC_API_KEY not configured. Add it as an environment secret.",
@@ -395,10 +403,10 @@ Generate the "Asset Play of the Day" as a valid JSON object with this exact stru
 For crypto assets use directional trades and omit options legs (use an empty legs array).
 Return ONLY valid JSON. No markdown fences, no explanation."""
 
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
+    client = anthropic.Anthropic(api_key=api_key)
 
     response = client.messages.create(
-        model="claude-sonnet-4-6",
+        model="claude-sonnet-4-5",
         max_tokens=1024,
         messages=[{"role": "user", "content": prompt}],
     )

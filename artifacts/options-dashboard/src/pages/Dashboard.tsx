@@ -498,13 +498,20 @@ export default function Dashboard() {
       {/* ── Strategy Section ── */}
       <div className="px-4 pb-4 shrink-0">
         {!generateStrategy.data && !generateStrategy.isPending && (
-          <button
-            onClick={handleGenerate}
-            className="w-full py-4 bg-primary text-primary-foreground font-mono font-bold tracking-widest text-sm hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 rounded-sm"
-          >
-            <Zap className="w-4 h-4 fill-current" />
-            GENERATE AI STRATEGY — {selectedAsset?.ticker}
-          </button>
+          <div className="flex flex-col gap-2">
+            <button
+              onClick={handleGenerate}
+              className="w-full py-4 bg-primary text-primary-foreground font-mono font-bold tracking-widest text-sm hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 rounded-sm"
+            >
+              <Zap className="w-4 h-4 fill-current" />
+              GENERATE AI STRATEGY — {selectedAsset?.ticker}
+            </button>
+            {generateStrategy.isError && (
+              <div className="w-full px-4 py-2 bg-red-500/10 border border-red-500/30 rounded-sm font-mono text-xs text-red-400 text-center">
+                ⚠ {generateStrategy.error?.message ?? "Strategy generation failed. Retry."}
+              </div>
+            )}
+          </div>
         )}
 
         {generateStrategy.isPending && (
