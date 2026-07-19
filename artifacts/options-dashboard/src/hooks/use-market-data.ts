@@ -14,17 +14,24 @@ export interface OptionContract {
   bid: number;
   ask: number;
   last: number;
+  mid: number;
   iv: number;
   volume: number;
   oi: number;
+  vol_oi_ratio: number;
+  outlier: boolean;
 }
 
 export interface OptionsData {
   expiry: string;
   dte: number;
   underlying_price: number;
+  call_vwap: number;
+  put_vwap: number;
   calls: OptionContract[];
   puts: OptionContract[];
+  call_outliers: OptionContract[];
+  put_outliers: OptionContract[];
 }
 
 export interface AssetData {
@@ -77,7 +84,21 @@ export function useMarketData() {
       if (!res.ok) throw new Error('Failed to fetch market data');
       return res.json();
     },
-    refetchInterval: 30000, // Refresh every 30s
+    refetchInterval: 30000,
+  });
+}
+
+export function useTickerSearch() {
+  return useMutation<AssetData, Error, string>({
+    mutationFn: async (symbol: string) => {
+      const res = await fetch(`/api/ticker/${encodeURIComponent(symbol.toUpperCase().trim())}`);
+      if (res.status === 404) throw new Error(`No data found for ${symbol.toUpperCase()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to fetch ticker');
+      }
+      return res.json();
+    },
   });
 }
 
